@@ -23,3 +23,6 @@ dist/
 # Audio scratch / generated
 *.wav.tmp
 backend/scratch/
+
+# Claude
+plans/
