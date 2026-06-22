@@ -12,6 +12,8 @@
     "format": "prettier --check src"
   },
   "dependencies": {
+    "@types/dompurify": "^3.0.5",
+    "dompurify": "^3.4.11",
     "html-midi-player": "^1.6.0",
     "jspdf": "^4.2.1",
     "opensheetmusicdisplay": "^1.8.7",

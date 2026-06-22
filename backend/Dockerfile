@@ -1,9 +1,10 @@
 # Backend image: bundles ffmpeg (for non-WAV decoding) + the uv-managed Python app.
 FROM python:3.11-slim
 
-# ffmpeg decodes non-WAV audio; curl is used by the container healthcheck.
+# ffmpeg decodes non-WAV audio; curl is used by the container healthcheck;
+# lilypond renders publication-quality engraved scores (SVG output).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg curl \
+    && apt-get install -y --no-install-recommends ffmpeg curl lilypond \
     && rm -rf /var/lib/apt/lists/*
 
 # uv: fast, reproducible Python package management.

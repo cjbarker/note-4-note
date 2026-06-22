@@ -12,6 +12,7 @@ class HealthResponse(BaseModel):
     status: str
     model_loaded: bool
     ffmpeg_available: bool
+    lilypond_available: bool
 
 
 class Stats(BaseModel):
@@ -26,6 +27,8 @@ class TranscribeResponse(BaseModel):
     musicXml: str
     midiBase64: str
     stats: Stats
+    lilypondText: str | None = None
+    lilypondSvg: str | None = None
 
 
 class RenotateRequest(BaseModel):
@@ -33,9 +36,12 @@ class RenotateRequest(BaseModel):
     tempo: float | None = Field(default=None, gt=0)
     timeSignature: str = Field(default="4/4", pattern=TIME_SIG_PATTERN)
     splitPoint: int = Field(default=60, ge=0, le=127, title="Split point (MIDI note, 0-127)")
+    outputFormat: str = Field(default="musicxml", pattern=r"^(musicxml|lilypond)$")
 
 
 class RenotateResponse(BaseModel):
     musicXml: str
     midiBase64: str
     stats: Stats
+    lilypondText: str | None = None
+    lilypondSvg: str | None = None

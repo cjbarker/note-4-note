@@ -110,6 +110,7 @@ def health() -> HealthResponse:
         status="ok",
         model_loaded=transcription.is_model_loaded(),
         ffmpeg_available=shutil.which("ffmpeg") is not None,
+        lilypond_available=shutil.which("lilypond") is not None,
     )
 
 
@@ -194,14 +195,22 @@ async def transcribe(
 def _run_renotate(req: RenotateRequest) -> RenotateResponse:
     """Fast notation-only re-render from previously transcribed MIDI."""
     midi_data = base64.b64decode(req.midiBase64)
-    music_xml, stats, out_midi = notation.renotate_from_midi_bytes(
+    output_format = getattr(req, "outputFormat", "musicxml")
+    music_xml, stats, out_midi, ly_text, ly_svg = notation.renotate_from_midi_bytes(
         midi_data,
         tempo=req.tempo,
         time_signature=req.timeSignature,
         split_point=req.splitPoint,
+        output_format=output_format,
     )
     midi_b64 = base64.b64encode(out_midi).decode("ascii")
-    return RenotateResponse(musicXml=music_xml, midiBase64=midi_b64, stats=_to_stats(stats))
+    return RenotateResponse(
+        musicXml=music_xml,
+        midiBase64=midi_b64,
+        stats=_to_stats(stats),
+        lilypondText=ly_text,
+        lilypondSvg=ly_svg,
+    )
 
 
 @app.post("/api/renotate", response_model=RenotateResponse)

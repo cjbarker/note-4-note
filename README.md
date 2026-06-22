@@ -11,9 +11,12 @@ recording** to QA the result by ear.
 
 Piano is *polyphonic* (chords / many notes at once), so this uses
 [Spotify's **basic-pitch**](https://github.com/spotify/basic-pitch) neural model
-rather than simple pitch detection. The resulting MIDI is quantized and converted
-to **MusicXML** with [music21](https://www.music21.org/), then engraved in the
-browser with [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/).
+rather than simple pitch detection. The resulting MIDI is converted to a
+declarative music21 Score (the shared intermediate representation), then
+serialized to **MusicXML** with [music21](https://www.music21.org/) for
+interactive rendering in the browser with
+[OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/), or to
+**LilyPond** for publication-quality engraved output.
 
 ## Features
 
@@ -27,7 +30,10 @@ browser with [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/).
   and a **cursor follows the engraved score** as it plays.
 - 🅰️🅱️ **A/B against your recording** — play the original audio next to the transcription to QA by ear.
 - 🖨️ **Export the chart** — download the engraved score as **PDF** (multi-page A4), **PNG**, or **SVG** (rendered client-side, matching what's on screen).
-- ⬇️ **Downloads** — also export the raw **MusicXML** and the transcription as **MIDI**.
+- ⬇️ **Downloads** — also export the raw **MusicXML**, **MIDI**, and **LilyPond** (`.ly`) source.
+- 📰 **Publication-quality rendering** — toggle to "Publication" mode for LilyPond-engraved SVG output
+  (requires `lilypond` on the server). The declarative `.ly` intermediate can be edited and
+  re-rendered independently of the MIDI transcription step.
 - 🔌 **Format-agnostic API** — `POST /api/transcribe` accepts any audio format (ffmpeg-backed),
   so `curl`/mobile/other clients work, not just this UI.
 
@@ -38,10 +44,13 @@ audio (file or mic)
            ├─ backend: decode any format (ffmpeg fallback) → 22.05 kHz mono WAV
            ├─ librosa → estimate tempo
            ├─ basic-pitch → polyphonic MIDI
-           ├─ music21 → quantize → grand staff (treble + bass) → MusicXML
-           └─ → { musicXml, midiBase64, stats }
-               └─ frontend: OpenSheetMusicDisplay renders the grand staff
+           ├─ music21 → quantize → grand staff (treble + bass) → Score (declarative intermediate)
+           │     ├─ → MusicXML  (interactive rendering)
+           │     └─ → LilyPond .ly → lilypond binary → SVG  (publication quality)
+           └─ → { musicXml, midiBase64, stats, lilypondText?, lilypondSvg? }
+               └─ frontend: OpenSheetMusicDisplay (Interactive) or LilyPond SVG (Publication)
                   ├─ tweak tempo / time signature → POST /api/renotate (fast, no model)
+                  ├─ toggle outputFormat=lilypond for publication-quality re-render
                   └─ html-midi-player plays the MIDI (sampled piano) + A/B vs original
 ```
 
@@ -50,7 +59,7 @@ audio (file or mic)
 | Layer    | Tech                                            |
 |----------|-------------------------------------------------|
 | Frontend | React + TypeScript + Vite, OpenSheetMusicDisplay, html-midi-player |
-| Backend  | FastAPI (Python), basic-pitch, music21, librosa  |
+| Backend  | FastAPI (Python), basic-pitch, music21, librosa, LilyPond |
 | Audio    | Web Audio API (client) + ffmpeg (server)         |
 
 ```
@@ -71,12 +80,13 @@ Dependencies are managed with [uv](https://docs.astral.sh/uv/).
 ```bash
 cd backend
 sudo apt-get install -y ffmpeg            # decodes non-WAV uploads server-side
+sudo apt-get install -y lilypond          # optional: enables publication-quality rendering
 uv sync                                   # create .venv + install from uv.lock
 uv run uvicorn app.main:app --reload      # serves http://localhost:8000
 ```
 Check it: `curl localhost:8000/api/health` → `{"status":"ok","model_loaded":true,...}`
 
-> A `Dockerfile` is provided (`backend/Dockerfile`) that bundles ffmpeg + deps for deployment.
+> A `Dockerfile` is provided (`backend/Dockerfile`) that bundles ffmpeg + LilyPond + deps for deployment.
 
 ### Frontend
 ```bash
@@ -88,13 +98,14 @@ npm run dev                   # serves http://localhost:5173
 Open http://localhost:5173, upload a piano clip **or** click *Record mic*. The
 sheet music renders on a grand staff with **tempo / time-signature controls**
 (instant re-notation), **Original vs Transcription** playback for A/B QA,
-**Export chart** buttons (PDF / PNG / SVG), and raw MusicXML/MIDI downloads.
+**Interactive / Publication** view toggle (LilyPond engraving),
+**Export chart** buttons (PDF / PNG / SVG), and MusicXML/MIDI/LilyPond downloads.
 
 ### Run with Docker (full stack)
 ```bash
 docker compose up --build      # app at http://localhost:8080
 ```
-This builds the FastAPI backend (with ffmpeg + a `/api/health` healthcheck) and an
+This builds the FastAPI backend (with ffmpeg + LilyPond + a `/api/health` healthcheck) and an
 nginx-served frontend. nginx proxies `/api` to the backend (same-origin, no CORS),
 and the frontend waits for the backend to become healthy. The backend API is also
 exposed directly on `http://localhost:8000`.

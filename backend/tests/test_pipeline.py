@@ -86,7 +86,7 @@ def test_tempo_affects_note_durations(melody_midi):
 def test_renotate_round_trips(melody_midi):
     midi_b64 = base64.b64encode(notation.midi_bytes(melody_midi)).decode("ascii")
     data = base64.b64decode(midi_b64)
-    xml, stats, out_midi = notation.renotate_from_midi_bytes(data, tempo=90, time_signature="3/4")
+    xml, stats, out_midi, _ly_text, _ly_svg = notation.renotate_from_midi_bytes(data, tempo=90, time_signature="3/4")
     assert "<score-partwise" in xml or "<?xml" in xml
     assert stats.time_signature == "3/4"
     assert stats.tempo_bpm == 90.0

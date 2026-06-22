@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
-import { midiBlobFromBase64, type TranscriptionOutput, type TranscriptionStats } from "../api";
+import DOMPurify from "dompurify";
+import { midiBlobFromBase64, renotate, type TranscriptionOutput, type TranscriptionStats } from "../api";
 import NotationControls from "./NotationControls";
 import { exportPdf, exportPng, exportSvg } from "../export";
 import { downloadBlob } from "../lib/download";
@@ -44,6 +45,13 @@ export default function SheetMusic({ result, audioBlob, sourceName }: Props) {
   const [exportError, setExportError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
 
+  // LilyPond publication-quality view.
+  type ViewMode = "interactive" | "publication";
+  const [viewMode, setViewMode] = useState<ViewMode>("interactive");
+  const [lilypondText, setLilypondText] = useState<string | null>(result.lilypondText ?? null);
+  const [lilypondSvg, setLilypondSvg] = useState<string | null>(result.lilypondSvg ?? null);
+  const [lilypondLoading, setLilypondLoading] = useState(false);
+
   async function runExport(fn: () => Promise<void> | void) {
     setExporting(true);
     setExportError(null);
@@ -59,7 +67,32 @@ export default function SheetMusic({ result, audioBlob, sourceName }: Props) {
     setMusicXml(result.musicXml);
     setStats(result.stats);
     setMidiBase64(result.midiBase64);
+    setLilypondText(result.lilypondText ?? null);
+    setLilypondSvg(result.lilypondSvg ?? null);
+    setViewMode("interactive");
   }, [result]);
+
+  // Fetch LilyPond rendering when switching to publication mode (if not already loaded).
+  useEffect(() => {
+    if (viewMode !== "publication" || lilypondSvg) return;
+    let cancelled = false;
+    setLilypondLoading(true);
+    renotate(result.midiBase64, stats.tempo_bpm, stats.time_signature, undefined, "lilypond")
+      .then((r) => {
+        if (cancelled) return;
+        setLilypondText(r.lilypondText ?? null);
+        setLilypondSvg(r.lilypondSvg ?? null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setRenderError(`LilyPond: ${(err as Error).message}`);
+      })
+      .finally(() => {
+        if (!cancelled) setLilypondLoading(false);
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -144,17 +177,31 @@ export default function SheetMusic({ result, audioBlob, sourceName }: Props) {
         {stats.key_signature && <span>Key: {stats.key_signature}</span>}
       </div>
 
+      <div className="view-mode-toggle">
+        <button
+          className={`button small${viewMode === "interactive" ? " active" : ""}`}
+          onClick={() => setViewMode("interactive")}
+        >
+          Interactive
+        </button>
+        <button
+          className={`button small${viewMode === "publication" ? " active" : ""}`}
+          onClick={() => setViewMode("publication")}
+        >
+          Publication
+        </button>
+      </div>
+
       <NotationControls
         midiBase64={result.midiBase64}
         stats={stats}
-        onRenotated={(xml, st, midi, splitPoint) => {
+        outputFormat={viewMode === "publication" ? "lilypond" : undefined}
+        onRenotated={(xml, st, midi, _splitPoint, lyText, lySvg) => {
           setMusicXml(xml);
           setStats(st);
           setMidiBase64(midi);
-          if (splitPoint !== undefined) {
-            // Update the split point ref so playback cursor stays in sync.
-            // (splitPoint doesn't affect playback, only notation.)
-          }
+          if (lyText !== undefined) setLilypondText(lyText ?? null);
+          if (lySvg !== undefined) setLilypondSvg(lySvg ?? null);
         }}
       />
 
@@ -235,6 +282,19 @@ export default function SheetMusic({ result, audioBlob, sourceName }: Props) {
         >
           Download MIDI
         </button>
+        {lilypondText && (
+          <button
+            className="button small"
+            onClick={() =>
+              downloadBlob(
+                new Blob([lilypondText], { type: "text/x-lilypond" }),
+                `${filenameBase(sourceName)}.ly`
+              )
+            }
+          >
+            Download LilyPond
+          </button>
+        )}
       </div>
 
       {renderError && (
@@ -245,7 +305,28 @@ export default function SheetMusic({ result, audioBlob, sourceName }: Props) {
           </button>
         </div>
       )}
-      <div className="score" ref={containerRef} />
+
+      {viewMode === "publication" && (
+        <div className="score score--lilypond">
+          {lilypondLoading && <span className="notation-status">Rendering with LilyPond…</span>}
+          {lilypondSvg && (
+            <div
+              className="lilypond-svg"
+              dangerouslySetInnerHTML={{
+                __html: DOMPurify.sanitize(lilypondSvg, { USE_PROFILES: { svg: true } }),
+              }}
+            />
+          )}
+          {!lilypondSvg && !lilypondLoading && (
+            <span className="muted">LilyPond not available on this server.</span>
+          )}
+        </div>
+      )}
+      <div
+        className="score"
+        ref={containerRef}
+        style={{ display: viewMode === "interactive" ? undefined : "none" }}
+      />
     </div>
   );
 }

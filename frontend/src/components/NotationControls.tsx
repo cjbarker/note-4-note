@@ -7,18 +7,21 @@ import { renotate, type TranscriptionStats } from "../api";
 interface Props {
   midiBase64: string;
   stats: TranscriptionStats;
+  outputFormat?: "musicxml" | "lilypond";
   onRenotated: (
     musicXml: string,
     stats: TranscriptionStats,
     midiBase64: string,
-    splitPoint?: number
+    splitPoint?: number,
+    lilypondText?: string,
+    lilypondSvg?: string
   ) => void;
 }
 
 const TIME_SIGNATURES = ["4/4", "3/4", "2/4", "6/8", "3/8", "2/2"];
 const DEFAULT_SPLIT_POINT = 60; // middle C
 
-export default function NotationControls({ midiBase64, stats, onRenotated }: Props) {
+export default function NotationControls({ midiBase64, stats, outputFormat, onRenotated }: Props) {
   const [bpm, setBpm] = useState(Math.round(stats.tempo_bpm));
   const [timeSig, setTimeSig] = useState(stats.time_signature);
   const [splitPoint, setSplitPoint] = useState(DEFAULT_SPLIT_POINT);
@@ -52,8 +55,8 @@ export default function NotationControls({ midiBase64, stats, onRenotated }: Pro
       setBusy(true);
       setError(null);
       try {
-        const r = await renotate(midiBase64, bpm, timeSig, splitPoint);
-        onRenotatedRef.current(r.musicXml, r.stats, r.midiBase64, splitPoint);
+        const r = await renotate(midiBase64, bpm, timeSig, splitPoint, outputFormat);
+        onRenotatedRef.current(r.musicXml, r.stats, r.midiBase64, splitPoint, r.lilypondText, r.lilypondSvg);
       } catch (err) {
         setError((err as Error).message);
       } finally {
@@ -62,7 +65,7 @@ export default function NotationControls({ midiBase64, stats, onRenotated }: Pro
     }, 500);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bpm, timeSig, splitPoint]);
+  }, [bpm, timeSig, splitPoint, outputFormat]);
 
   return (
     <div className="notation-controls">

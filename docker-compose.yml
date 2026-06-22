@@ -4,7 +4,7 @@ services:
   backend:
     build: ./backend
     ports:
-      - "8000:8000" # exposed for direct API access (curl/other clients)
+      - "9000:8000" # exposed for direct API access (curl/other clients)
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
       interval: 30s
@@ -20,7 +20,7 @@ services:
         # Empty → relative /api, proxied to the backend by nginx (same-origin).
         VITE_API_URL: ""
     ports:
-      - "8080:80"
+      - "4000:80"
     depends_on:
       backend:
         condition: service_healthy

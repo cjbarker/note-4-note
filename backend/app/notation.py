@@ -1,4 +1,4 @@
-"""Convert transcribed MIDI into rendered sheet music (MusicXML).
+"""Convert transcribed MIDI into rendered sheet music (MusicXML or LilyPond).
 
 We take the PrettyMIDI produced by basic-pitch and hand it to music21 (which has
 a mature MIDI->notation engine). The notes are:
@@ -11,15 +11,18 @@ a mature MIDI->notation engine). The notes are:
   3. quantized by music21 to an eighth-note grid at import,
   4. split by pitch into a treble + bass grand staff, and
   5. given a time signature and metronome mark,
-then serialized to MusicXML for the frontend to render with OpenSheetMusicDisplay.
+then serialized to MusicXML (for OSMD) or LilyPond (for publication-quality output).
 """
 
 from __future__ import annotations
 
 import io
 import logging
+import shutil
+import subprocess
 import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
 import pretty_midi
 
@@ -265,13 +268,13 @@ def _legato_quantize_midi(
     return out
 
 
-def midi_to_musicxml(
+def midi_to_score(
     midi: pretty_midi.PrettyMIDI,
     tempo: float | None = None,
     time_signature: str = DEFAULT_TIME_SIGNATURE,
     split_point: int = DEFAULT_SPLIT_POINT,
-) -> str:
-    """Convert a PrettyMIDI object to a grand-staff MusicXML string.
+):
+    """Convert a PrettyMIDI object to a music21 Score (the declarative intermediate).
 
     ``tempo`` (BPM) drives note durations; ``time_signature`` (e.g. "3/4") drives
     barring; ``split_point`` (MIDI number) divides treble/bass. If the grand-staff
@@ -295,7 +298,7 @@ def midi_to_musicxml(
     try:
         # Quantize at MIDI-import time to an eighth-note grid. Using only the
         # (2,) divisor (no triplets) guarantees every duration is expressible
-        # in standard MusicXML notation.
+        # in standard notation.
         parsed = converter.parse(tmp_path, quantizePost=True, quarterLengthDivisors=(2,))  # type: ignore[attr-defined]
 
         try:
@@ -317,15 +320,81 @@ def midi_to_musicxml(
             for part in parsed.parts:
                 _setup_part(part, time_signature, tempo)
             notated = parsed.makeNotation(inPlace=False)
-
-        out = notated.write("musicxml")
     finally:
         _safe_unlink(tmp_path)
 
+    return notated
+
+
+def midi_to_musicxml(
+    midi: pretty_midi.PrettyMIDI,
+    tempo: float | None = None,
+    time_signature: str = DEFAULT_TIME_SIGNATURE,
+    split_point: int = DEFAULT_SPLIT_POINT,
+) -> str:
+    """Convert a PrettyMIDI object to a grand-staff MusicXML string."""
+    score = midi_to_score(midi, tempo, time_signature, split_point)
+    out = score.write("musicxml")
     with open(out, encoding="utf-8") as fh:
         xml = fh.read()
     _safe_unlink(out)
     return xml
+
+
+def midi_to_lilypond(
+    midi: pretty_midi.PrettyMIDI,
+    tempo: float | None = None,
+    time_signature: str = DEFAULT_TIME_SIGNATURE,
+    split_point: int = DEFAULT_SPLIT_POINT,
+) -> str:
+    """Convert a PrettyMIDI object to LilyPond source text via music21."""
+    score = midi_to_score(midi, tempo, time_signature, split_point)
+    out = score.write("lilypond")
+    with open(out, encoding="utf-8") as fh:
+        ly_text = fh.read()
+    _safe_unlink(out)
+    return ly_text
+
+
+def render_lilypond_svg(ly_text: str) -> str:
+    """Run the lilypond binary on .ly text, return SVG string.
+
+    Raises NotationError if lilypond is not installed or rendering fails.
+    """
+    if not shutil.which("lilypond"):
+        raise NotationError("LilyPond binary not found; install lilypond to enable publication-quality output.")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        ly_path = Path(tmpdir) / "score.ly"
+        ly_path.write_text(ly_text, encoding="utf-8")
+
+        result = subprocess.run(
+            ["lilypond", "-dbackend=svg", "-o", str(Path(tmpdir) / "score"), str(ly_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            raise NotationError(f"LilyPond rendering failed: {result.stderr[:500]}")
+
+        # LilyPond may produce score.svg or score-page1.svg depending on version.
+        svg_files = sorted(Path(tmpdir).glob("score*.svg"))
+        if not svg_files:
+            raise NotationError("LilyPond produced no SVG output.")
+
+        return svg_files[0].read_text(encoding="utf-8")
+
+
+def midi_to_lilypond_svg(
+    midi: pretty_midi.PrettyMIDI,
+    tempo: float | None = None,
+    time_signature: str = DEFAULT_TIME_SIGNATURE,
+    split_point: int = DEFAULT_SPLIT_POINT,
+) -> tuple[str, str]:
+    """Return (lilypond_text, svg_string)."""
+    ly = midi_to_lilypond(midi, tempo, time_signature, split_point)
+    svg = render_lilypond_svg(ly)
+    return ly, svg
 
 
 def renotate_from_midi_bytes(
@@ -333,15 +402,24 @@ def renotate_from_midi_bytes(
     tempo: float | None = None,
     time_signature: str = DEFAULT_TIME_SIGNATURE,
     split_point: int = DEFAULT_SPLIT_POINT,
-) -> tuple[str, TranscriptionStats, bytes]:
+    output_format: str = "musicxml",
+) -> tuple[str, TranscriptionStats, bytes, str | None, str | None]:
     """Re-run only the (fast) notation step from raw MIDI bytes.
 
     Lets the UI re-render with a new tempo / time signature without paying for a
     fresh basic-pitch inference pass. Also returns a MIDI re-timed to ``tempo`` so
     playback/download stay in sync with the re-rendered notation.
+
+    When ``output_format`` is ``"lilypond"``, also returns LilyPond text and SVG.
     """
     midi = pretty_midi.PrettyMIDI(io.BytesIO(data))
     xml = midi_to_musicxml(midi, tempo, time_signature, split_point)
     stats = compute_stats(midi, tempo_bpm=tempo, time_signature=time_signature)
     out_midi = _retempo_midi(midi, tempo) if (tempo and tempo > 0) else midi
-    return xml, stats, midi_bytes(out_midi)
+
+    ly_text: str | None = None
+    ly_svg: str | None = None
+    if output_format == "lilypond":
+        ly_text, ly_svg = midi_to_lilypond_svg(midi, tempo, time_signature, split_point)
+
+    return xml, stats, midi_bytes(out_midi), ly_text, ly_svg

@@ -14,6 +14,8 @@ export interface TranscriptionOutput {
   musicXml: string;
   midiBase64: string;
   stats: TranscriptionStats;
+  lilypondText?: string;
+  lilypondSvg?: string;
 }
 
 // Turn a non-OK response into an Error, preferring the backend's `detail` message.
@@ -53,10 +55,12 @@ export async function renotate(
   midiBase64: string,
   tempo: number,
   timeSignature: string,
-  splitPoint?: number
+  splitPoint?: number,
+  outputFormat?: "musicxml" | "lilypond"
 ): Promise<TranscriptionOutput> {
   const body: Record<string, unknown> = { midiBase64, tempo, timeSignature };
   if (splitPoint !== undefined) body.splitPoint = splitPoint;
+  if (outputFormat) body.outputFormat = outputFormat;
   const res = await fetch(`${API_BASE}/api/renotate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
